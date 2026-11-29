@@ -111,7 +111,7 @@ object StreamParser {
             bytes[index] = ((high shl 4) or low).toByte()
         }
 
-        val masks = intArrayOf(
+        val masks = listOf(
             "allanimenews",
             "1234567890123456789",
             "1234567890123456789012345",

@@ -16,8 +16,9 @@ import com.ghostreborn.akira.features.home.models.AnimeShow
 import com.ghostreborn.akira.features.player.models.StreamSource
 import com.ghostreborn.akira.features.player.services.CryptoBootstrap
 import com.ghostreborn.akira.features.player.services.Decryptor
-import com.ghostreborn.akira.features.player.services.StreamParser
+import com.ghostreborn.akira.features.player.services.MkissaInternalStreamResolver
 import com.ghostreborn.akira.features.player.services.MkissaWebViewResolver
+import com.ghostreborn.akira.features.player.services.StreamParser
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext

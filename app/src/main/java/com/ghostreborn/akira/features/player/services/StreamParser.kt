@@ -78,11 +78,61 @@ object StreamParser {
 
     private fun normalizeUrl(urlStr: String?): String? {
         if (urlStr == null) return null
-        var u = urlStr.replace(Regex("""\\/"""), "/").trim()
-        if (u.startsWith("//")) {
-            u = "https:$u"
+        val normalized = urlStr.replace(Regex("""\\/"""), "/").trim()
+        val decoded = decodeMkissaSource(normalized)
+        val url = decoded ?: normalized
+        return when {
+            url.startsWith("//") -> "https:$url"
+            else -> url
         }
-        return u
+    }
+
+    /**
+     * MKissa prefixes source URLs with a small XOR key selector. Keep this pure so it can
+     * be covered by JVM tests and so both the native and WebView response paths share it.
+     */
+    internal fun decodeMkissaSource(value: String): String? {
+        if (value.isBlank()) return null
+
+        val (payload, keyType) = when {
+            value.startsWith("--") -> value.substring(2) to 3
+            value.startsWith("#-") -> value.substring(2) to 2
+            value.startsWith("##") -> value.substring(2) to 1
+            value.startsWith("-#") -> value.substring(2) to 4
+            value.startsWith("#") -> value.substring(1) to 0
+            else -> value to null
+        }
+
+        if (payload.length % 2 != 0) return null
+        val bytes = ByteArray(payload.length / 2)
+        for (index in bytes.indices) {
+            val high = payload[index * 2].digitToIntOrNull(16) ?: return null
+            val low = payload[index * 2 + 1].digitToIntOrNull(16) ?: return null
+            bytes[index] = ((high shl 4) or low).toByte()
+        }
+
+        val masks = intArrayOf(
+            "allanimenews",
+            "1234567890123456789",
+            "1234567890123456789012345",
+            "s5feqxw21",
+            "feqx1"
+        ).map { key -> key.fold(0) { mask, character -> mask xor character.code } }
+
+        if (keyType != null) {
+            val decoded = String(CharArray(bytes.size) { index ->
+                ((bytes[index].toInt() and 0xFF) xor masks[keyType]).toChar()
+            })
+            return decoded.takeIf { it.startsWith("http://") || it.startsWith("https://") || it.startsWith("//") }
+        }
+
+        for (mask in masks) {
+            val decoded = String(CharArray(bytes.size) { index ->
+                ((bytes[index].toInt() and 0xFF) xor mask).toChar()
+            })
+            if (decoded.contains("/clock") || decoded.contains("http")) return decoded
+        }
+        return null
     }
 
     private fun checkIsDirect(url: String, itemType: String?, itemExt: String, name: String): Boolean {

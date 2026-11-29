@@ -516,6 +516,7 @@ class DefaultAnimeRepository(
                 )
                 responseStr = executeEpisodeQuery(bootstrap, config, freshAaReq)
             } catch (e: Exception) {
+                if (e is CancellationException) throw e
                 Log.e(InternalConstants.TAG, "Build ID / boot recovery retry failed: $e")
             }
 
@@ -538,6 +539,7 @@ class DefaultAnimeRepository(
                 )
                 responseStr = executeEpisodeQuery(bootstrap, config, freshAaReq)
             } catch (e: Exception) {
+                if (e is CancellationException) throw e
                 Log.e(InternalConstants.TAG, "Crypto retry failed: $e")
             }
         }

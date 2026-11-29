@@ -311,7 +311,44 @@ class DefaultMangaRepository(
                     // Keep this operation aligned with MKissa's current mobile frontend:
                     // page is optional and qat is enabled by its mobile-client flag.
                     val rawQuery = """query(
-  ${'
+  $mangaId: String!
+  $translationType: VaildTranslationTypeMangaEnumType!
+  $chapterString: String!
+  $page: Int
+  $limit: Int!
+  $offset: Int
+  $qat: Boolean
+) {
+  chapterPages(
+    mangaId: $mangaId
+    translationType: $translationType
+    chapterString: $chapterString
+    page: $page
+    limit: $limit
+    offset: $offset
+    qat: $qat
+  ) {
+    edges {
+      streamerId
+      sourceName
+      chapterString
+      pictureUrls
+      pictureUrlsProcessed
+      pictureUrlHead
+      notes
+      uploadDate
+      sourceUrl
+      priority
+      versionFix
+    }
+    pageInfo {
+      total
+    }
+    manga {
+      countryOfOrigin
+    }
+  }
+}"""
 
                     val variablesObj = JSONObject().apply {
                         put("mangaId", mangaId)
@@ -439,15 +476,21 @@ class DefaultMangaRepository(
 
         val pageUrls = if (selectedEdge != null) {
             val head = normalizePictureHead(selectedEdge.optString("pictureUrlHead", ""))
-            val processed = selectedEdge.optJSONArray("pictureUrlsProcessed")
-            val original = selectedEdge.optJSONArray("pictureUrls")
-            val selectedImages = if (hasImageEntries(processed)) processed else original
-            extractImageUrls(selectedImages, head)
+            val processed = extractImageUrls(
+                selectedEdge.optJSONArray("pictureUrlsProcessed"),
+                head
+            )
+            processed.ifEmpty {
+                extractImageUrls(selectedEdge.optJSONArray("pictureUrls"), head)
+            }
         } else {
-            val processed = chapterPagesObj.optJSONArray("pictureUrlsProcessed")
-            val original = chapterPagesObj.optJSONArray("pictureUrls")
-            val selectedImages = if (hasImageEntries(processed)) processed else original
-            extractImageUrls(selectedImages, DEFAULT_PICTURE_HEAD)
+            val processed = extractImageUrls(
+                chapterPagesObj.optJSONArray("pictureUrlsProcessed"),
+                DEFAULT_PICTURE_HEAD
+            )
+            processed.ifEmpty {
+                extractImageUrls(chapterPagesObj.optJSONArray("pictureUrls"), DEFAULT_PICTURE_HEAD)
+            }
         }
 
         if (pageUrls.isEmpty()) {

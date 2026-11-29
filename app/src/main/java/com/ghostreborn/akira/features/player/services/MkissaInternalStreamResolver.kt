@@ -17,7 +17,7 @@ import java.io.IOException
  */
 internal class MkissaInternalStreamResolver(
     private val client: OkHttpClient,
-    private val appOrigin: String
+    private val playerBaseUrl: String = "https://allanime.day"
 ) {
     suspend fun resolve(sources: List<StreamSource>): List<StreamSource> = withContext(Dispatchers.IO) {
         buildList {
@@ -38,7 +38,7 @@ internal class MkissaInternalStreamResolver(
         val requestUrl = if (clockPath.startsWith("http://") || clockPath.startsWith("https://")) {
             clockPath
         } else {
-            appOrigin.trimEnd('/') + if (clockPath.startsWith("/")) clockPath else "/$clockPath"
+            playerBaseUrl.trimEnd('/') + if (clockPath.startsWith("/")) clockPath else "/$clockPath"
         }
 
         val request = Request.Builder()
@@ -119,8 +119,8 @@ internal class MkissaInternalStreamResolver(
         val headers = linkedMapOf("Accept" to "*/*")
         if (hls) {
             Uri.parse(url).host?.let { headers["Host"] = it }
-            headers["Origin"] = appOrigin
-            headers["Referer"] = "${appOrigin.trimEnd('/')}/"
+            headers["Origin"] = playerBaseUrl
+            headers["Referer"] = "${playerBaseUrl.trimEnd('/')}/"
         }
         return headers
     }

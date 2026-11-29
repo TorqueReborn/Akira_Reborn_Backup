@@ -166,7 +166,7 @@ class MkissaWebViewResolver(
     }
 
     private fun errorGraceMs(message: String): Long {
-        val retrySeconds = Regex("""try again in (\\d+) seconds""", RegexOption.IGNORE_CASE)
+        val retrySeconds = Regex("""try again in (\d+) seconds""", RegexOption.IGNORE_CASE)
             .find(message)
             ?.groupValues
             ?.getOrNull(1)

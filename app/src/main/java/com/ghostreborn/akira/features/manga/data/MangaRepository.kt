@@ -393,7 +393,7 @@ class DefaultMangaRepository(
 }"""
 
                     val variablesObj = JSONObject().apply {
-                        put("mangaId", mangaId)
+                        put("mangaId", requestMangaId)
                         put("translationType", translationType.lowercase())
                         put("chapterString", chapterString)
                         put("page", JSONObject.NULL)

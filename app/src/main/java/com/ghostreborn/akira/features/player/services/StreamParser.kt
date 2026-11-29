@@ -185,9 +185,15 @@ object StreamParser {
         val rawUrl = normalizeUrl(rawUrlCandidate)
         val downloadUrl = normalizeUrl(downloadUrlRaw)
 
-        if (rawUrl != null && (rawUrl.startsWith("http://") || rawUrl.startsWith("https://"))) {
+        if (rawUrl != null && (
+                rawUrl.startsWith("http://") ||
+                rawUrl.startsWith("https://") ||
+                rawUrl.startsWith("/apivtwo/")
+            )
+        ) {
+            val isInternalMkissa = rawUrl.startsWith("/apivtwo/")
             val isHls = rawUrl.lowercase().contains(".m3u8") || ext == "m3u8"
-            val isDirect = checkIsDirect(rawUrl, type, ext, name)
+            val isDirect = !isInternalMkissa && checkIsDirect(rawUrl, type, ext, name)
             val effectivePriority = if (isDirect) rawPriority + 10.0 else rawPriority
 
             result.add(

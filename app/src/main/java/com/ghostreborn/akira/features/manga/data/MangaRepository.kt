@@ -349,22 +349,22 @@ class DefaultMangaRepository(
                     // Keep this operation aligned with MKissa's current mobile frontend:
                     // page is optional and qat is enabled by its mobile-client flag.
                     val rawQuery = """query(
-  $mangaId: String!
-  $translationType: VaildTranslationTypeMangaEnumType!
-  $chapterString: String!
-  $page: Int
-  $limit: Int!
-  $offset: Int
-  $qat: Boolean
+  ${'$'}mangaId: String!
+  ${'$'}translationType: VaildTranslationTypeMangaEnumType!
+  ${'$'}chapterString: String!
+  ${'$'}page: Int
+  ${'$'}limit: Int!
+  ${'$'}offset: Int
+  ${'$'}qat: Boolean
 ) {
   chapterPages(
-    mangaId: $mangaId
-    translationType: $translationType
-    chapterString: $chapterString
-    page: $page
-    limit: $limit
-    offset: $offset
-    qat: $qat
+    mangaId: ${'$'}mangaId
+    translationType: ${'$'}translationType
+    chapterString: ${'$'}chapterString
+    page: ${'$'}page
+    limit: ${'$'}limit
+    offset: ${'$'}offset
+    qat: ${'$'}qat
   ) {
     edges {
       streamerId

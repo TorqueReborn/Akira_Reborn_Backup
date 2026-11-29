@@ -573,7 +573,7 @@ class DefaultAnimeRepository(
         )
 
         val parsedStreams = StreamParser.parseStreams(plainText)
-        val streams = MkissaInternalStreamResolver(httpClient, playerBaseUrl = "https://allanime.day").resolve(parsedStreams)
+        val streams = MkissaInternalStreamResolver(httpClient, playerBaseUrl = "https://allanime.day", siteOrigin = config.endpoints.appOrigin).resolve(parsedStreams)
         if (streams.isEmpty()) {
             throw IllegalStateException("No playable video stream sources could be extracted.")
         }
@@ -599,7 +599,7 @@ class DefaultAnimeRepository(
             ).sourceUrls(showId, episodeString, translationType)
 
             val parsedStreams = StreamParser.parseStreams(rawSources)
-            val streams = MkissaInternalStreamResolver(httpClient, playerBaseUrl = "https://allanime.day").resolve(parsedStreams)
+            val streams = MkissaInternalStreamResolver(httpClient, playerBaseUrl = "https://allanime.day", siteOrigin = endpoints.appOrigin).resolve(parsedStreams)
             if (streams.isEmpty()) {
                 throw IllegalStateException(
                     "MKissa returned no playable sources through either the native API or its frontend.",

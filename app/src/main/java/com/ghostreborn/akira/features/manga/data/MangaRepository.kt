@@ -224,7 +224,11 @@ class DefaultMangaRepository(
         chapterString: String,
         translationType: String
     ): List<MangaPage> = withContext(Dispatchers.IO) {
-        val cacheKey = "$mangaId:$chapterString:$translationType"
+        // MKissa's UI may expose manga entities with a synthetic "manga@" prefix.
+        // Its own reader strips that prefix before sending chapterPages.mangaId.
+        val requestMangaId = mangaId.trim().removePrefix("manga@")
+        require(requestMangaId.isNotBlank()) { "Manga ID is empty after normalization." }
+        val cacheKey = "$requestMangaId:$chapterString:$translationType"
         chapterPagesCache[cacheKey]?.let { return@withContext it }
 
         var config = MkissaConfigProvider.getConfig(context)
@@ -252,7 +256,7 @@ class DefaultMangaRepository(
             )
 
             val variablesObj = JSONObject().apply {
-                put("mangaId", mangaId)
+                put("mangaId", requestMangaId)
                 put("translationType", translationType.lowercase())
                 put("chapterString", chapterString)
                 put("page", JSONObject.NULL)

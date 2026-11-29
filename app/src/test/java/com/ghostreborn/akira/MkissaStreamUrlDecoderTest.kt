@@ -29,6 +29,17 @@ class MkissaStreamUrlDecoderTest {
     }
 
     @Test
+    fun decodesRelativeInternalClockPaths() {
+        val expected = "/apivtwo/clock?token=abc123"
+        val keyIndex = 3
+        val mask = keys[keyIndex].fold(0) { value, character -> value xor character.code }
+        val encoded = prefixes[keyIndex] + expected.toByteArray(Charsets.UTF_8)
+            .joinToString("") { byte -> "%02x".format((byte.toInt() and 0xFF) xor mask) }
+
+        assertEquals(expected, StreamParser.decodeMkissaSource(encoded))
+    }
+
+    @Test
     fun leavesUnencodedUrlsForTheNormalParserPath() {
         assertEquals(null, StreamParser.decodeMkissaSource("https://cdn.example.test/video.m3u8"))
     }

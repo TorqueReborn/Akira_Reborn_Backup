@@ -58,6 +58,16 @@ class MkissaWebViewResolver(
         )
     }
 
+    private class Bridge(
+        private val token: String,
+        private val onMessage: (kind: String, value: String) -> Unit
+    ) {
+        @JavascriptInterface
+        fun post(receivedToken: String, kind: String, value: String) {
+            if (receivedToken == token) onMessage(kind, value)
+        }
+    }
+
     @SuppressLint("SetJavaScriptEnabled")
     private suspend fun load(
         showId: String,
@@ -82,20 +92,16 @@ class MkissaWebViewResolver(
             if (continuation.isActive) continuation.resume(result)
         }
 
-        val bridge = object {
-            @JavascriptInterface
-            fun post(receivedToken: String, kind: String, value: String) {
-                if (receivedToken != token) return
-                when (kind) {
-                    "result" -> finish(Result.success(value))
-                    "captcha" -> state.captchaSeen.set(true)
-                    "apiError" -> {
-                        if (state.apiError.compareAndSet(null, value)) {
-                            mainHandler.postDelayed(
-                                { finish(Result.failure(state.timeoutError())) },
-                                API_ERROR_GRACE_MS
-                            )
-                        }
+        val bridge = Bridge(token) { kind, value ->
+            when (kind) {
+                "result" -> finish(Result.success(value))
+                "captcha" -> state.captchaSeen.set(true)
+                "apiError" -> {
+                    if (state.apiError.compareAndSet(null, value)) {
+                        mainHandler.postDelayed(
+                            { finish(Result.failure(state.timeoutError())) },
+                            API_ERROR_GRACE_MS
+                        )
                     }
                 }
             }

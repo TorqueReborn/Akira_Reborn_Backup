@@ -123,7 +123,10 @@ object StreamParser {
             val decoded = String(CharArray(bytes.size) { index ->
                 ((bytes[index].toInt() and 0xFF) xor masks[keyType]).toChar()
             })
-            return decoded.takeIf { it.startsWith("http://") || it.startsWith("https://") || it.startsWith("//") }
+            return decoded.takeIf {
+                it.startsWith("http://") || it.startsWith("https://") ||
+                    it.startsWith("//") || it.startsWith("/")
+            }
         }
 
         for (mask in masks) {

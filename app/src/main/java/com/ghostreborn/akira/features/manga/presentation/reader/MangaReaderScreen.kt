@@ -67,7 +67,7 @@ fun MangaReaderScreen(
     val context = LocalContext.current
     val uiState by viewModel.uiState.collectAsState()
 
-    LaunchedEffect(mangaId, chapterString) {
+    LaunchedEffect(mangaId, chapterString, translationType) {
         viewModel.loadChapter(context, mangaId, chapterString, translationType)
     }
 

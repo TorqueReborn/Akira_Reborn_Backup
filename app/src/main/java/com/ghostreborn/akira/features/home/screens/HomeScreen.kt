@@ -79,6 +79,9 @@ import com.ghostreborn.akira.features.home.services.FavoriteAnime
 import com.ghostreborn.akira.features.home.services.FavoritesManager
 import com.ghostreborn.akira.features.home.widgets.AnimeCard
 import com.ghostreborn.akira.features.home.widgets.FavoritesRowSection
+import com.ghostreborn.akira.features.home.widgets.ContinueWatchingSection
+import com.ghostreborn.akira.features.player.services.AnimeProgress
+import com.ghostreborn.akira.features.player.services.WatchHistoryManager
 import com.ghostreborn.akira.features.home.widgets.FeaturedAnimeBanner
 import com.ghostreborn.akira.features.home.widgets.HomeFilterStrip
 import com.ghostreborn.akira.features.home.widgets.HomeTopAppBar
@@ -121,6 +124,7 @@ fun HomeScreen(
     val shows = remember { mutableStateListOf<AnimeShow>() }
     val featuredShows = remember { mutableStateListOf<AnimeShow>() }
     val favoriteShows = remember { mutableStateListOf<FavoriteAnime>() }
+    val watchProgress = remember { mutableStateListOf<AnimeProgress>() }
     var isLoading by remember { mutableStateOf(true) }
     var isLoadingMore by remember { mutableStateOf(false) }
     var currentPage by remember { mutableIntStateOf(1) }
@@ -207,6 +211,8 @@ fun HomeScreen(
         val currentFavorites = FavoritesManager.getFavorites(context)
         favoriteShows.clear()
         favoriteShows.addAll(currentFavorites)
+        watchProgress.clear()
+        watchProgress.addAll(WatchHistoryManager.getProgressList(context))
         onPauseOrDispose { }
     }
 
@@ -361,6 +367,29 @@ fun HomeScreen(
                     FavoritesRowSection(
                         favorites = favoriteShows,
                         onTap = onNavigateToDetail,
+                        modifier = Modifier.padding(bottom = 6.dp)
+                    )
+                }
+            }
+
+            // Continue Watching row from locally saved episode progress
+            if (watchProgress.isNotEmpty() && !isSearchActive && selectedMediaType == "anime") {
+                item(
+                    key = "continue_watching_section",
+                    contentType = "continue_watching",
+                    span = { GridItemSpan(2) }
+                ) {
+                    ContinueWatchingSection(
+                        progress = watchProgress,
+                        onTap = { item ->
+                            onNavigateToDetail(
+                                AnimeShow(
+                                    id = item.animeId,
+                                    name = item.animeTitle,
+                                    thumbnail = item.thumbnail
+                                )
+                            )
+                        },
                         modifier = Modifier.padding(bottom = 6.dp)
                     )
                 }

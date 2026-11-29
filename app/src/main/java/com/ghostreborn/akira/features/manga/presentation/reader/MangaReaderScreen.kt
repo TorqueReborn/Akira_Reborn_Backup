@@ -285,6 +285,7 @@ private fun PagedView(
 @Composable
 private fun MangaPageItem(page: MangaPage) {
     val context = LocalContext.current
+    var imageError by remember(page.imageUrl) { androidx.compose.runtime.mutableStateOf(false) }
     val imageRequest = remember(page.imageUrl) {
         ImageRequest.Builder(context)
             .data(page.imageUrl)
@@ -295,10 +296,31 @@ private fun MangaPageItem(page: MangaPage) {
             .build()
     }
 
-    AsyncImage(
-        model = imageRequest,
-        contentDescription = "Page ${page.pageNumber}",
+    Box(
         modifier = Modifier.fillMaxWidth(),
-        contentScale = ContentScale.FillWidth
-    )
+        contentAlignment = Alignment.Center
+    ) {
+        AsyncImage(
+            model = imageRequest,
+            contentDescription = "Page ${page.pageNumber}",
+            modifier = Modifier.fillMaxWidth(),
+            contentScale = ContentScale.FillWidth,
+            onError = { state ->
+                imageError = true
+                android.util.Log.e(
+                    "MangaReaderImage",
+                    "Page ${page.pageNumber} failed to load: ${state.result.throwable.message}",
+                    state.result.throwable
+                )
+            },
+            onSuccess = { imageError = false }
+        )
+        if (imageError) {
+            Text(
+                text = "Page ${page.pageNumber} failed to load. Check MangaReaderImage logs.",
+                color = Color.White,
+                modifier = Modifier.padding(24.dp)
+            )
+        }
+    }
 }

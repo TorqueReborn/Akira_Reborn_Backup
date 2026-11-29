@@ -292,14 +292,53 @@ class DefaultMangaRepository(
 
         Log.d("MangaDebug", "Loading manga chapter pages (lane=$effectiveLane)")
 
-        var bootstrap = Decryptor.getBootstrap(context, lane = effectiveLane, buildId = config.buildId, authToken = requestAuthToken, config = config)
+        fun isUnknownBuildId(value: String?): Boolean =
+            value?.contains("unknown_build_id", ignoreCase = true) == true
+
+        suspend fun refreshBuildConfiguration(): CryptoBootstrap {
+            Log.w("MangaDebug", "MKissa rejected the active build ID; refreshing deployment configuration")
+            MkissaConfigProvider.invalidate(context)
+            Decryptor.invalidateBootstrapCache()
+            config = MkissaConfigProvider.getConfig(context, forceRefresh = true)
+            return Decryptor.getBootstrap(
+                context,
+                lane = effectiveLane,
+                buildId = config.buildId,
+                authToken = requestAuthToken,
+                forceRefresh = true,
+                config = config
+            )
+        }
+
+        var bootstrap = try {
+            Decryptor.getBootstrap(
+                context,
+                lane = effectiveLane,
+                buildId = config.buildId,
+                authToken = requestAuthToken,
+                config = config
+            )
+        } catch (e: Exception) {
+            if (!isUnknownBuildId(e.message)) throw e
+            refreshBuildConfiguration()
+        }
+
+        var primaryError: Exception? = null
         var responseStr = try {
             executePagesQuery(bootstrap, config)
         } catch (e: Exception) {
+            primaryError = e
             Log.e("MangaDebug", "PRIMARY FAILED: ${e.message}", e)
             ""
         }
 
+        // The build can be rejected by either the bootstrap endpoint or the GraphQL endpoint.
+        // Refresh the build ID and all build-dependent crypto state together, then retry once.
+        if (isUnknownBuildId(primaryError?.message) || isUnknownBuildId(responseStr)) {
+            bootstrap = refreshBuildConfiguration()
+            primaryError = null
+            responseStr = executePagesQuery(bootstrap, config)
+        }
 
         // Retry with refreshed bootstrap or raw query fallback if primary failed
         if (responseStr.isBlank() || responseStr.contains("PERSISTED_QUERY_NOT_FOUND", ignoreCase = true) || responseStr.contains("AA_CRYPTO_MISSING", ignoreCase = true)) {

@@ -16,7 +16,10 @@ import com.ghostreborn.akira.features.home.models.AnimeShow
 import com.ghostreborn.akira.features.player.models.StreamSource
 import com.ghostreborn.akira.features.player.services.CryptoBootstrap
 import com.ghostreborn.akira.features.player.services.Decryptor
+import com.ghostreborn.akira.features.player.services.MkissaInternalStreamResolver
+import com.ghostreborn.akira.features.player.services.MkissaWebViewResolver
 import com.ghostreborn.akira.features.player.services.StreamParser
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
@@ -429,6 +432,7 @@ class DefaultAnimeRepository(
         require(showId.isNotBlank()) { "Show ID cannot be empty." }
         require(episodeString.isNotBlank()) { "Episode string cannot be empty." }
 
+        try {
         var config = MkissaConfigProvider.getConfig(context)
         val effectiveLane = OperationRegistry.resolveLaneForQuery(OperationRegistry.OP_EPISODE)
             ?: throw IllegalStateException("Unsupported or unknown content lane for episode operation")
@@ -513,6 +517,7 @@ class DefaultAnimeRepository(
                 )
                 responseStr = executeEpisodeQuery(bootstrap, config, freshAaReq)
             } catch (e: Exception) {
+                if (e is CancellationException) throw e
                 Log.e(InternalConstants.TAG, "Build ID / boot recovery retry failed: $e")
             }
 
@@ -535,6 +540,7 @@ class DefaultAnimeRepository(
                 )
                 responseStr = executeEpisodeQuery(bootstrap, config, freshAaReq)
             } catch (e: Exception) {
+                if (e is CancellationException) throw e
                 Log.e(InternalConstants.TAG, "Crypto retry failed: $e")
             }
         }
@@ -567,7 +573,8 @@ class DefaultAnimeRepository(
             config = config
         )
 
-        val streams = StreamParser.parseStreams(plainText)
+        val parsedStreams = StreamParser.parseStreams(plainText)
+        val streams = MkissaInternalStreamResolver(httpClient, playerBaseUrl = "https://allanime.day", siteOrigin = config.endpoints.appOrigin).resolve(parsedStreams)
         if (streams.isEmpty()) {
             throw IllegalStateException("No playable video stream sources could be extracted.")
         }
@@ -579,5 +586,35 @@ class DefaultAnimeRepository(
             decryptedJson = plainText,
             bootstrapEpoch = bootstrap.epoch
         )
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (nativeError: Exception) {
+            Log.w(InternalConstants.TAG, "Native MKissa stream resolution failed; trying the site frontend: ${nativeError.message}")
+            val endpoints = MkissaConfigProvider.currentEndpoints
+            val apiHost = Uri.parse(endpoints.apiBaseUrl).host ?: "api.mkissa.net"
+            val rawSources = MkissaWebViewResolver(
+                context = context,
+                siteUrl = endpoints.appOrigin,
+                apiHost = apiHost,
+                userAgent = getHeaders()["User-Agent"]
+            ).sourceUrls(showId, episodeString, translationType)
+
+            val parsedStreams = StreamParser.parseStreams(rawSources)
+            val streams = MkissaInternalStreamResolver(httpClient, playerBaseUrl = "https://allanime.day", siteOrigin = endpoints.appOrigin).resolve(parsedStreams)
+            if (streams.isEmpty()) {
+                throw IllegalStateException(
+                    "MKissa returned no playable sources through either the native API or its frontend.",
+                    nativeError
+                )
+            }
+
+            EpisodeFetchResult(
+                streams = streams,
+                rawResponse = rawSources,
+                tobeparsed = "",
+                decryptedJson = rawSources,
+                bootstrapEpoch = 0L
+            )
+        }
     }
 }

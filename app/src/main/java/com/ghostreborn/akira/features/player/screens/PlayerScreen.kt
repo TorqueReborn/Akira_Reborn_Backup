@@ -260,31 +260,28 @@ fun PlayerScreen(
         onDispose { }
     }
 
-    // Initialize ExoPlayer with bounded buffering and a reusable disk cache
-    val exoPlayer = remember {
-        val httpDataSourceFactory = DefaultHttpDataSource.Factory()
+    // Keep the HTTP factory outside the player initializer so each source can supply its
+    // own Referer/Origin headers before ExoPlayer creates the next media data source.
+    val httpDataSourceFactory = remember {
+        DefaultHttpDataSource.Factory()
             .setUserAgent("Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:155.0) Gecko/20100101 Firefox/155.0")
             .setConnectTimeoutMs(15_000)
             .setReadTimeoutMs(30_000)
             .setAllowCrossProtocolRedirects(true)
-            .setDefaultRequestProperties(
-                mapOf(
-                    "Referer" to MkissaConfigProvider.currentEndpoints.authReferer,
-                    "Origin" to MkissaConfigProvider.currentEndpoints.authOrigin
-                )
-            )
-
-        // Cache chunks to disk (prevents RAM OOM and enables instant seek back)
-        val cache = VideoCacheManager.getInstance(context)
-        val cacheDataSourceFactory = CacheDataSource.Factory()
+    }
+    val cache = remember(context) { VideoCacheManager.getInstance(context) }
+    val cacheDataSourceFactory = remember(context) {
+        CacheDataSource.Factory()
             .setCache(cache)
             .setUpstreamDataSourceFactory(httpDataSourceFactory)
             .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+    }
 
+    // Initialize ExoPlayer with bounded buffering and a reusable disk cache.
+    val exoPlayer = remember {
         val mediaSourceFactory = DefaultMediaSourceFactory(context)
             .setDataSourceFactory(cacheDataSourceFactory)
 
-        // Keep in-memory buffering bounded. The disk cache remains responsible for reusable chunks.
         val loadControl = DefaultLoadControl.Builder()
             .setBufferDurationsMs(
                 /* minBufferMs = */ 15_000,
@@ -314,6 +311,13 @@ fun PlayerScreen(
         } else {
             Uri.parse(source.url)
         }
+
+        val requestHeaders = mutableMapOf(
+            "Referer" to MkissaConfigProvider.currentEndpoints.authReferer,
+            "Origin" to MkissaConfigProvider.currentEndpoints.authOrigin
+        )
+        requestHeaders.putAll(source.headers)
+        httpDataSourceFactory.setDefaultRequestProperties(requestHeaders)
 
         val mediaItemBuilder = MediaItem.Builder().setUri(mediaUri)
         when {

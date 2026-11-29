@@ -7,5 +7,6 @@ data class StreamSource(
     val isHls: Boolean = false,
     val type: String? = null,
     val fileExtension: String? = null,
-    val isDirect: Boolean = true
+    val isDirect: Boolean = true,
+    val headers: Map<String, String> = emptyMap()
 )

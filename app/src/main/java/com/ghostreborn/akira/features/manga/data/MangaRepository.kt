@@ -256,8 +256,11 @@ class DefaultMangaRepository(
                 put("mangaId", mangaId)
                 put("translationType", translationType.lowercase())
                 put("chapterString", chapterString)
+                put("page", JSONObject.NULL)
                 put("limit", 10)
                 put("offset", 0)
+                // MKissa enables qat for its mobile frontend; Akira is a mobile client too.
+                put("qat", true)
             }
 
             val extensionsObj = JSONObject().apply {
@@ -269,11 +272,6 @@ class DefaultMangaRepository(
                 put("aaReq", effectiveAaReq)
             }
 
-            val getUrl = "${cfg.endpoints.apiBaseUrl}?variables=${android.net.Uri.encode(variablesObj.toString())}&extensions=${android.net.Uri.encode(extensionsObj.toString())}"
-            Log.d("MangaDebug", "FULL REQUEST URL:\n$getUrl")
-            Log.d("MangaDebug", "AUTH TOKEN: ${requestAuthToken ?: "NONE"}")
-            Log.d("MangaDebug", "VARIABLES: $variablesObj")
-            Log.d("MangaDebug", "EXTENSIONS: $extensionsObj")
 
             return MkissaGraphQlTransport.executePersistedQuery(
                 client = httpClient,
@@ -292,14 +290,11 @@ class DefaultMangaRepository(
             )
         }
 
-        Log.d("MangaDebug", ">>> START fetchChapterPages: mangaId=$mangaId, chapter=$chapterString, trans=$translationType, endpoint=${config.endpoints.apiBaseUrl}, token=${requestAuthToken ?: "NONE"}")
+        Log.d("MangaDebug", "Loading manga chapter pages (lane=$effectiveLane)")
 
         var bootstrap = Decryptor.getBootstrap(context, lane = effectiveLane, buildId = config.buildId, authToken = requestAuthToken, config = config)
-        Log.d("MangaDebug", "BOOTSTRAP: epoch=${bootstrap.epoch}, lane=${bootstrap.k}, partB=${bootstrap.partB}")
         var responseStr = try {
-            val res = executePagesQuery(bootstrap, config)
-            Log.d("MangaDebug", "PRIMARY RESPONSE: $res")
-            res
+            executePagesQuery(bootstrap, config)
         } catch (e: Exception) {
             Log.e("MangaDebug", "PRIMARY FAILED: ${e.message}", e)
             ""
@@ -309,44 +304,23 @@ class DefaultMangaRepository(
         // Retry with refreshed bootstrap or raw query fallback if primary failed
         if (responseStr.isBlank() || responseStr.contains("PERSISTED_QUERY_NOT_FOUND", ignoreCase = true) || responseStr.contains("AA_CRYPTO_MISSING", ignoreCase = true)) {
             val isNotFound = responseStr.contains("PERSISTED_QUERY_NOT_FOUND", ignoreCase = true)
-            Log.d("MangaDebug", "Primary response needs fallback. isNotFound=$isNotFound, rawLen=${responseStr.length}")
+            Log.w("MangaDebug", "Chapter query needs fallback (persistedQueryNotFound=$isNotFound)")
             if (isNotFound) {
                 // Backend requires raw GraphQL query body when the hash is not in its Redis/persisted cache
                 try {
+                    // Keep this operation aligned with MKissa's current mobile frontend:
+                    // page is optional and qat is enabled by its mobile-client flag.
                     val rawQuery = """query(
-  ${'$'}mangaId: String!
-  ${'$'}translationType: VaildTranslationTypeMangaEnumType!
-  ${'$'}chapterString: String!
-  ${'$'}limit: Int!
-  ${'$'}offset: Int
-) {
-  chapterPages(
-    mangaId: ${'$'}mangaId
-    translationType: ${'$'}translationType
-    chapterString: ${'$'}chapterString
-    limit: ${'$'}limit
-    offset: ${'$'}offset
-  ) {
-    edges {
-      streamerId
-      sourceName
-      chapterString
-      pictureUrls
-      pictureUrlsProcessed
-      pictureUrlHead
-    }
-    manga {
-      countryOfOrigin
-    }
-  }
-}"""
+  ${'
 
                     val variablesObj = JSONObject().apply {
                         put("mangaId", mangaId)
                         put("translationType", translationType.lowercase())
                         put("chapterString", chapterString)
+                        put("page", JSONObject.NULL)
                         put("limit", 10)
                         put("offset", 0)
+                        put("qat", true)
                     }
                     val rawQueryHash = OperationRegistry.computeQueryHash(rawQuery)
                     val effectiveAaReq = Decryptor.generateAaReq(
@@ -359,7 +333,7 @@ class DefaultMangaRepository(
                         put("k", effectiveLane)
                         put("aaReq", effectiveAaReq)
                     }
-                    Log.d("MangaDebug", "Executing raw query fallback to ${config.endpoints.apiBaseUrl} with hash $rawQueryHash")
+                    Log.d("MangaDebug", "Executing MKissa raw chapter query fallback")
                     responseStr = MkissaGraphQlTransport.executeRawQuery(
                         client = httpClient,
                         apiBaseUrl = config.endpoints.apiBaseUrl,
@@ -376,7 +350,7 @@ class DefaultMangaRepository(
                         authToken = requestAuthToken,
                         extensions = extensionsObj
                     )
-                    Log.d("MangaDebug", "Raw query response: ${responseStr.take(500)}")
+                    Log.d("MangaDebug", "Raw chapter query fallback completed")
                 } catch (e: Exception) {
                     Log.e("MangaDebug", "Raw chapter query fallback failed: ${e.message}", e)
                 }
@@ -384,7 +358,7 @@ class DefaultMangaRepository(
                 try {
                     bootstrap = Decryptor.getBootstrap(context, lane = effectiveLane, buildId = config.buildId, authToken = requestAuthToken, forceRefresh = true, config = config)
                     responseStr = executePagesQuery(bootstrap, config)
-                    Log.d("MangaDebug", "Refresh retry response: ${responseStr.take(500)}")
+                    Log.d("MangaDebug", "Chapter query refresh retry completed")
                 } catch (e: Exception) {
                     Log.e("MangaDebug", "Chapter query retry failed: ${e.message}", e)
                 }
@@ -403,131 +377,145 @@ class DefaultMangaRepository(
         bootstrap: CryptoBootstrap? = null,
         config: MkissaClientConfig? = null
     ): List<MangaPage> {
-        if (rawResponse.isBlank()) return emptyList()
-        try {
-            var root = JSONObject(rawResponse)
-            val data = root.optJSONObject("data") ?: return emptyList()
-
-            // Handle encrypted response wrapper: {"data": {"_m": "...", "tobeparsed": "..."}}
-            val encryptedPayload = data.optString("tobeparsed", "")
-            val effectiveData = if (encryptedPayload.isNotBlank() && bootstrap != null) {
-                try {
-                    val decryptedJsonStr = Decryptor.decrypt(
-                        payload = encryptedPayload,
-                        partBBase64 = bootstrap.partB,
-                        buildId = bootstrap.buildId,
-                        config = config
-                    )
-                    Log.d("MangaDebug", "Decrypted tobeparsed response: ${decryptedJsonStr.take(500)}")
-                    val decryptedObj = JSONObject(decryptedJsonStr)
-                    decryptedObj.optJSONObject("data") ?: decryptedObj
-                } catch (e: Exception) {
-                    Log.e("MangaDebug", "Failed to decrypt tobeparsed payload: ${e.message}", e)
-                    data
-                }
-            } else {
-                data
-            }
-
-            val chapterPagesObj = effectiveData.optJSONObject("chapterPages")
-                ?: effectiveData.optJSONObject("chapter")
-                ?: return emptyList()
-
-            val edges = chapterPagesObj.optJSONArray("edges")
-            val pages = mutableListOf<MangaPage>()
-
-
-            if (edges != null && edges.length() > 0) {
-                // Find edge matching chapter or default to best edge
-                var bestEdge: JSONObject? = null
-                for (i in 0 until edges.length()) {
-                    val edge = edges.optJSONObject(i) ?: continue
-                    val picUrls = edge.optJSONArray("pictureUrls")
-                    if (picUrls != null && picUrls.length() > 0) {
-                        bestEdge = edge
-                        break
-                    }
-                }
-                if (bestEdge == null) {
-                    bestEdge = edges.optJSONObject(0)
-                }
-
-                if (bestEdge != null) {
-                    var head = bestEdge.optString("pictureUrlHead", "")
-                    if (head.isNotBlank() && !head.contains("//")) {
-                        head = "https://$head"
-                    }
-                    if (head.isNotBlank() && !head.endsWith("/")) {
-                        head = "$head/"
-                    }
-
-                    val picUrls = bestEdge.optJSONArray("pictureUrls")
-                    if (picUrls != null) {
-                        val effectiveHead = if (head.isNotBlank()) head else "https://ytimgf.youtube-anime.com/"
-                        for (i in 0 until picUrls.length()) {
-                            val urlItem = picUrls.optJSONObject(i)?.optString("url")
-                                ?: picUrls.optString(i, "")
-                            if (urlItem.isBlank()) continue
-
-                            val fullUrl = if (urlItem.startsWith("http://") || urlItem.startsWith("https://") || urlItem.startsWith("blob:")) {
-                                urlItem
-                            } else if (urlItem.startsWith("//")) {
-                                "https:$urlItem"
-                            } else {
-                                val path = if (urlItem.startsWith("/")) urlItem.substring(1) else urlItem
-                                "$effectiveHead$path"
-                            }
-
-                            pages.add(
-                                MangaPage(
-                                    pageNumber = i + 1,
-                                    imageUrl = fullUrl,
-                                    headers = mapOf(
-                                        "Referer" to "https://mkissa.to/",
-                                        "User-Agent" to "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:158.0) Gecko/20100101 Firefox/158.0",
-                                        "Accept" to "image/avif,image/jxl,image/webp,image/png,image/svg+xml,image/*;q=0.8,*/*;q=0.5"
-                                    )
-                                )
-                            )
-                        }
-                    }
-                }
-            }
-
-            // Fallback for flat pictureUrls
-            if (pages.isEmpty()) {
-                val flatUrls = chapterPagesObj.optJSONArray("pictureUrls")
-                if (flatUrls != null) {
-                    for (i in 0 until flatUrls.length()) {
-                        val urlItem = flatUrls.optJSONObject(i)?.optString("url")
-                            ?: flatUrls.optString(i, "")
-                        if (urlItem.isNotBlank()) {
-                            val fullUrl = if (urlItem.startsWith("http://") || urlItem.startsWith("https://")) {
-                                urlItem
-                            } else {
-                                val path = if (urlItem.startsWith("/")) urlItem.substring(1) else urlItem
-                                "https://ytimgf.youtube-anime.com/$path"
-                            }
-                            pages.add(
-                                MangaPage(
-                                    pageNumber = i + 1,
-                                    imageUrl = fullUrl,
-                                    headers = mapOf(
-                                        "Referer" to "https://mkissa.to/",
-                                        "User-Agent" to "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:158.0) Gecko/20100101 Firefox/158.0"
-                                    )
-                                )
-                            )
-                        }
-                    }
-                }
-            }
-
-            return pages
-        } catch (e: Exception) {
-            Log.e("DefaultMangaRepository", "Failed to parse chapter pages JSON: ${e.message}")
-            return emptyList()
+        if (rawResponse.isBlank()) {
+            throw IllegalStateException("MKissa returned an empty chapter response.")
         }
+
+        val root = try {
+            JSONObject(rawResponse)
+        } catch (e: Exception) {
+            throw IllegalStateException("MKissa returned an invalid chapter response.", e)
+        }
+
+        val errors = root.optJSONArray("errors")
+        if (errors != null && errors.length() > 0) {
+            val messages = (0 until errors.length()).mapNotNull { index ->
+                errors.optJSONObject(index)?.optString("message")?.takeIf { it.isNotBlank() }
+            }
+            throw IllegalStateException(messages.firstOrNull() ?: "MKissa chapter query failed.")
+        }
+
+        val data = root.optJSONObject("data")
+            ?: throw IllegalStateException("MKissa chapter response did not contain data.")
+
+        // MKissa may wrap the GraphQL data in an encrypted payload.
+        val encryptedPayload = data.optString("tobeparsed", "")
+        val effectiveData = if (encryptedPayload.isNotBlank()) {
+            val activeBootstrap = bootstrap
+                ?: throw IllegalStateException("MKissa returned encrypted chapter data without a crypto bootstrap.")
+            val decryptedJson = try {
+                Decryptor.decrypt(
+                    payload = encryptedPayload,
+                    partBBase64 = activeBootstrap.partB,
+                    buildId = activeBootstrap.buildId,
+                    config = config
+                )
+            } catch (e: Exception) {
+                throw IllegalStateException("Unable to decrypt MKissa chapter data.", e)
+            }
+            val decryptedObject = try {
+                JSONObject(decryptedJson)
+            } catch (e: Exception) {
+                throw IllegalStateException("MKissa decrypted chapter data was not valid JSON.", e)
+            }
+            decryptedObject.optJSONObject("data") ?: decryptedObject
+        } else {
+            data
+        }
+
+        val chapterPagesObj = effectiveData.optJSONObject("chapterPages")
+            ?: effectiveData.optJSONObject("chapter")
+            ?: throw IllegalStateException("MKissa response did not contain chapterPages.")
+
+        val edges = chapterPagesObj.optJSONArray("edges")
+        val selectedEdge = edges?.let { edgeArray ->
+            (0 until edgeArray.length())
+                .mapNotNull { edgeArray.optJSONObject(it) }
+                .firstOrNull { edge ->
+                    hasImageEntries(edge.optJSONArray("pictureUrlsProcessed")) ||
+                        hasImageEntries(edge.optJSONArray("pictureUrls"))
+                }
+        }
+
+        val pageUrls = if (selectedEdge != null) {
+            val head = normalizePictureHead(selectedEdge.optString("pictureUrlHead", ""))
+            val processed = selectedEdge.optJSONArray("pictureUrlsProcessed")
+            val original = selectedEdge.optJSONArray("pictureUrls")
+            val selectedImages = if (hasImageEntries(processed)) processed else original
+            extractImageUrls(selectedImages, head)
+        } else {
+            val processed = chapterPagesObj.optJSONArray("pictureUrlsProcessed")
+            val original = chapterPagesObj.optJSONArray("pictureUrls")
+            val selectedImages = if (hasImageEntries(processed)) processed else original
+            extractImageUrls(selectedImages, DEFAULT_PICTURE_HEAD)
+        }
+
+        if (pageUrls.isEmpty()) {
+            throw IllegalStateException(
+                "MKissa returned chapter metadata, but no usable page image URLs were found."
+            )
+        }
+
+        val imageHeaders = mapOf(
+            "Referer" to "https://mkissa.to/",
+            "User-Agent" to "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:158.0) Gecko/20100101 Firefox/158.0",
+            "Accept" to "image/avif,image/jxl,image/webp,image/png,image/svg+xml,image/*;q=0.8,*/*;q=0.5"
+        )
+
+        return pageUrls.mapIndexed { index, url ->
+            MangaPage(
+                pageNumber = index + 1,
+                imageUrl = url,
+                headers = imageHeaders
+            )
+        }
+    }
+
+    private fun hasImageEntries(images: JSONArray?): Boolean =
+        images != null && images.length() > 0
+
+    private fun normalizePictureHead(rawHead: String): String {
+        val head = rawHead.trim()
+        if (head.isBlank()) return DEFAULT_PICTURE_HEAD
+        val withScheme = when {
+            head.startsWith("//") -> "https:$head"
+            head.startsWith("http://", ignoreCase = true) ||
+                head.startsWith("https://", ignoreCase = true) -> head
+            else -> "https://$head"
+        }
+        return if (withScheme.endsWith("/")) withScheme else "$withScheme/"
+    }
+
+    private fun extractImageUrls(images: JSONArray?, pictureHead: String): List<String> {
+        if (images == null) return emptyList()
+        val urls = ArrayList<String>(images.length())
+        for (index in 0 until images.length()) {
+            val item = images.opt(index)
+            val rawUrl = when (item) {
+                is JSONObject -> sequenceOf("url", "u", "src", "imageUrl", "pictureUrl")
+                    .map { key -> item.optString(key, "") }
+                    .firstOrNull { it.isNotBlank() }
+                    .orEmpty()
+                is String -> item
+                else -> ""
+            }.trim()
+
+            if (rawUrl.isBlank()) continue
+            val resolved = when {
+                rawUrl.startsWith("http://", ignoreCase = true) ||
+                    rawUrl.startsWith("https://", ignoreCase = true) ||
+                    rawUrl.startsWith("blob:", ignoreCase = true) -> rawUrl
+                rawUrl.startsWith("//") -> "https:$rawUrl"
+                rawUrl.startsWith("/") -> pictureHead.trimEnd('/') + rawUrl
+                else -> pictureHead + rawUrl
+            }
+            urls.add(resolved)
+        }
+        return urls.distinct()
+    }
+
+    private companion object {
+        const val DEFAULT_PICTURE_HEAD = "https://ytimgf.youtube-anime.com/"
     }
 
 }

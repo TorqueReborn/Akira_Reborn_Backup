@@ -97,10 +97,12 @@ class MkissaWebViewResolver(
                 "result" -> finish(Result.success(value))
                 "captcha" -> state.captchaSeen.set(true)
                 "apiError" -> {
-                    if (state.apiError.compareAndSet(null, value)) {
+                    if (value.contains("NEED_CAPTCHA", ignoreCase = true)) {
+                        state.captchaSeen.set(true)
+                    } else if (state.apiError.compareAndSet(null, value)) {
                         mainHandler.postDelayed(
                             { finish(Result.failure(state.timeoutError())) },
-                            API_ERROR_GRACE_MS
+                            errorGraceMs(value)
                         )
                     }
                 }
@@ -163,10 +165,18 @@ class MkissaWebViewResolver(
         }
     }
 
+    private fun errorGraceMs(message: String): Long {
+        val retrySeconds = Regex("""try again in (\\d+) seconds""", RegexOption.IGNORE_CASE)
+            .find(message)
+            ?.groupValues
+            ?.getOrNull(1)
+            ?.toLongOrNull()
+        return retrySeconds?.let { (it + 1).coerceAtMost(60L) * 1000L } ?: 5_000L
+    }
+
     companion object {
         private const val BRIDGE_NAME = "MkissaBridge"
         private const val TIMEOUT_MS = 60_000L
-        private const val API_ERROR_GRACE_MS = 5_000L
 
         private val RESOLVE_SCRIPT = """
             (function () {

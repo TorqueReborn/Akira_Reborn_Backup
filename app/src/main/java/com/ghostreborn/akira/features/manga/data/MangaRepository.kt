@@ -14,7 +14,6 @@ import com.ghostreborn.akira.features.home.services.AnimeRepository
 import com.ghostreborn.akira.features.manga.models.MangaPage
 import com.ghostreborn.akira.features.player.services.CryptoBootstrap
 import com.ghostreborn.akira.features.player.services.Decryptor
-import com.ghostreborn.akira.utils.ImageUtils
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
@@ -504,32 +503,39 @@ class DefaultMangaRepository(
             ?: throw IllegalStateException("MKissa response did not contain chapterPages.")
 
         val edges = chapterPagesObj.optJSONArray("edges")
-        val selectedEdge = edges?.let { edgeArray ->
-            (0 until edgeArray.length())
-                .mapNotNull { edgeArray.optJSONObject(it) }
-                .firstOrNull { edge ->
-                    hasImageEntries(edge.optJSONArray("pictureUrlsProcessed")) ||
-                        hasImageEntries(edge.optJSONArray("pictureUrls"))
-                }
+
+        // Match MKissa's own reader: its page URL resolver reads pictureUrls and
+        // resolves each entry against pictureUrlHead. pictureUrlsProcessed is
+        // metadata used elsewhere in the frontend, not the reader's image list.
+        val edgeCandidates = edges?.let { edgeArray ->
+            (0 until edgeArray.length()).mapNotNull { edgeArray.optJSONObject(it) }
+        }.orEmpty()
+        val selectedEdge = edgeCandidates.firstOrNull { edge ->
+            val sourceName = edge.optString("sourceName", "")
+            sourceName.isNotBlank() &&
+                sourceName != "unkonw" &&
+                !sourceName.contains("Wp-") &&
+                extractImageUrls(
+                    edge.optJSONArray("pictureUrls"),
+                    normalizePictureHead(edge.optString("pictureUrlHead", ""))
+                ).isNotEmpty()
+        } ?: edgeCandidates.firstOrNull { edge ->
+            extractImageUrls(
+                edge.optJSONArray("pictureUrls"),
+                normalizePictureHead(edge.optString("pictureUrlHead", ""))
+            ).isNotEmpty()
         }
 
         val pageUrls = if (selectedEdge != null) {
-            val head = normalizePictureHead(selectedEdge.optString("pictureUrlHead", ""))
-            val processed = extractImageUrls(
-                selectedEdge.optJSONArray("pictureUrlsProcessed"),
-                head
+            extractImageUrls(
+                selectedEdge.optJSONArray("pictureUrls"),
+                normalizePictureHead(selectedEdge.optString("pictureUrlHead", ""))
             )
-            processed.ifEmpty {
-                extractImageUrls(selectedEdge.optJSONArray("pictureUrls"), head)
-            }
         } else {
-            val processed = extractImageUrls(
-                chapterPagesObj.optJSONArray("pictureUrlsProcessed"),
-                DEFAULT_PICTURE_HEAD
+            extractImageUrls(
+                chapterPagesObj.optJSONArray("pictureUrls"),
+                normalizePictureHead(chapterPagesObj.optString("pictureUrlHead", ""))
             )
-            processed.ifEmpty {
-                extractImageUrls(chapterPagesObj.optJSONArray("pictureUrls"), DEFAULT_PICTURE_HEAD)
-            }
         }
 
         if (pageUrls.isEmpty()) {
@@ -553,19 +559,12 @@ class DefaultMangaRepository(
         }
     }
 
-    private fun hasImageEntries(images: JSONArray?): Boolean =
-        images != null && images.length() > 0
-
     private fun normalizePictureHead(rawHead: String): String {
         val head = rawHead.trim()
-        if (head.isBlank()) return DEFAULT_PICTURE_HEAD
-        val withScheme = when {
-            head.startsWith("//") -> "https:$head"
-            head.startsWith("http://", ignoreCase = true) ||
-                head.startsWith("https://", ignoreCase = true) -> head
-            else -> "https://$head"
-        }
-        return if (withScheme.endsWith("/")) withScheme else "$withScheme/"
+        if (head.isBlank()) return ""
+        // Mirrors MKissa's L8(): preserve an existing scheme/protocol-relative
+        // URL, otherwise prefix https://. The reader adds the slash per path.
+        return if (head.contains("//")) head else "https://$head"
     }
 
     private fun extractImageUrls(images: JSONArray?, pictureHead: String): List<String> {
@@ -588,16 +587,17 @@ class DefaultMangaRepository(
                     rawUrl.startsWith("https://", ignoreCase = true) ||
                     rawUrl.startsWith("blob:", ignoreCase = true) -> rawUrl
                 rawUrl.startsWith("//") -> "https:$rawUrl"
-                rawUrl.startsWith("/") -> pictureHead.trimEnd('/') + rawUrl
-                else -> pictureHead + rawUrl
+                pictureHead.isNotBlank() -> {
+                    val base = if (pictureHead.endsWith("/")) pictureHead else "$pictureHead/"
+                    val path = if (rawUrl.startsWith("/")) rawUrl.substring(1) else rawUrl
+                    base + path
+                }
+                else -> rawUrl
             }
             urls.add(resolved)
         }
         return urls.distinct()
     }
 
-    private companion object {
-        const val DEFAULT_PICTURE_HEAD = "https://ytimgf.youtube-anime.com/"
-    }
 
 }
